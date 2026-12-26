@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Mr Avalanche 32 — v4.1</title>
+<title>Mr Avalanche 32 — v4.2</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#dfeef7;
     font-family:"Trebuchet MS","Comic Sans MS",system-ui,sans-serif;
@@ -22,11 +22,13 @@
 <script>
 "use strict";
 /* ============================================================
-   Mr Avalanche 32 — v4.1 · Dec 26, 2026
-   DEATH PARTICLES ONLY GO DOWN: shatter + crash shards fall
-   downhill (+y) with gravity, small x spread, spin kept.
+   Mr Avalanche 32 — v4.2 · Dec 26, 2026
+   COLLISION REVIEW: NPC/obstacle boxes matched to sprite
+   footprints, swept checks (no tunneling/pass-through),
+   NPCs crashing into each other both wipe out.
    Single file, no external refs, <=3.4 MB.
    ============================================================ */
+
 
 
 
@@ -207,6 +209,38 @@ const NPC_TYPES = {
   dog:      {pts:50,   speed:270, r:15, grow:1, suffix:" DOG!"}
 };
 
+/* v4.2 COLLISION BOXES (Evandro): body radii matched to the
+   sprite footprint (visible heights skier/patroller ~140, fat
+   ~150, pizza ~119, boarder ~101, dog ~83, yeti ~116) instead
+   of the old n.r*0.8 (~14px) that let sprites overlap trees by
+   ~25px before registering. Obstacle radii = ground footprint
+   of the sprite base (tree canopy/trunk, rock, stump). */
+const NPC_COLLIDE={skier:30,boarder:28,gordo:38,patroller:30,
+                   pizza:27,dog:23,yeti:32};
+const OB_COLLIDE={tree:26,rock:30,stump:22};
+function collideR(n){return NPC_COLLIDE[n.type]||26;}
+/* swept segment (x0,y0)->(x1,y1) vs circle: no tunneling at
+   speed / low fps, and no pass-through between frames */
+function segCircle(x0,y0,x1,y1,cx,cy,rr){
+  const dx=x1-x0, dy=y1-y0, L2=dx*dx+dy*dy;
+  let t=L2>0?((cx-x0)*dx+(cy-y0)*dy)/L2:0;
+  t=clamp(t,0,1);
+  const px=x0+dx*t-cx, py=y0+dy*t-cy;
+  return px*px+py*py<rr*rr;
+}
+/* NPC vs obstacles along this frame's travelled segment */
+function npcObstacleHit(n){
+  const cr=collideR(n), x0=n.px===undefined?n.x:n.px,
+        y0=n.py===undefined?n.y:n.py;
+  for(const o of obstacles){
+    if(o.type==="mogul"||o.dead)continue;
+    const rr=cr+(OB_COLLIDE[o.type]||22);
+    if(Math.abs(o.y-n.y)>rr+Math.abs(n.y-y0)+4)continue;
+    if(Math.abs(o.x-n.x)>rr+Math.abs(n.x-x0)+4)continue;
+    if(segCircle(x0,y0,n.x,n.y,o.x,o.y,rr))return o;
+  }
+  return null;
+}
 let state = "ready";   // ready | play | pause | dying | over
 let deathT = 0;        // death-sequence clock (v1.7)
 let overReason = "", score = 0, meals = 0, runTime = 0;
@@ -688,8 +722,14 @@ function spawnNPC(){
       mode:"cruise",modeT:0,color:"#666666"});
     return;
   }
-  npcs.push({type:type,x:player.x+rand(-560,560),
-    y:player.y+rand(750,1050)/Math.max(0.6,camScale),
+  let sx=player.x+rand(-560,560);
+  const sy=player.y+rand(750,1050)/Math.max(0.6,camScale);
+  for(let k=0;k<6;k++){   // v4.2: no spawn-overlap instant crash
+    if(!npcs.some(o=>!o.buried&&dist2(o.x,o.y,sx,sy)<90*90))break;
+    sx+=110; if(sx>player.x+560)sx=player.x-560;
+  }
+  npcs.push({type:type,x:sx,
+    y:sy,
     a:rand(-0.35,0.35),speed:t.speed*rand(.92,1.08),r:t.r,seed:rand(0,100),
     mode:"cruise",modeT:0,
     color:["#e74c3c","#f39c12","#27ae60","#8e44ad","#e67e22","#16a085"][Math.floor(rand(0,6))]});
@@ -1635,6 +1675,7 @@ function update(dt){
   let nearestMeal=1e9;
   for(const n of npcs){
     const d=Math.sqrt(dist2(n.x,n.y,P.x,P.y));
+    n.px=n.x; n.py=n.y;   // v4.2 swept-collision segment start
     if(n.buried){
       /* buried: no flee/trail/animation. Edible ONLY under Açaí
          Maromba; otherwise he rolls over the mound (no eat, no
@@ -1673,12 +1714,7 @@ function update(dt){
       while(n.sprayAcc>=1){n.sprayAcc-=1;
         spawnSmoke(n.x-n.dir*18,n.y+rand(-8,8),
           -n.dir*rand(15,45),rand(-15,15),rand(.5,.9),rand(4,7));}
-      if(n.age>0.8)for(const o of obstacles){
-        if(o.type==="mogul"||o.dead)continue;
-        const rr=o.r*0.72+n.r*0.8;
-        if(Math.abs(o.y-n.y)<rr&&dist2(o.x,o.y,n.x,n.y)<rr*rr){
-          buryNPC(n);break;}   // tumbles/buried like the others
-      }
+      if(n.age>0.8&&npcObstacleHit(n))buryNPC(n); // v4.2 swept
       if(!n.buried&&d<sz.r+n.r*0.75&&!n.dead)eatNPC(n,false);
       continue;
     }
@@ -1723,12 +1759,12 @@ function update(dt){
       for(const o of obstacles){
         if(o.type==="mogul"||o.dead)continue;
         const dy=o.y-n.y;
-        if(dy<-30||dy>240)continue;
+        if(dy<-40||dy>310)continue;   // v4.2 wider lookahead
         const dx=o.x-n.x;
-        if(Math.abs(dx)>88)continue;
+        if(Math.abs(dx)>128)continue;
         const side=dx>0?-1:1;   // steer away from the obstacle
-        steer+=side*avoidMul*(1-Math.abs(dx)/88)*
-               (1-Math.max(0,dy)/240)*1.5;
+        steer+=side*avoidMul*(1-Math.abs(dx)/128)*
+               (1-Math.max(0,dy)/310)*1.5;
       }
       steer=clamp(steer,-1.35,1.35);
     }
@@ -1813,16 +1849,45 @@ function update(dt){
     /* v2.6 collision: hitting a tree/rock/stump buries them.
        Short spawn grace so nobody dies on the obstacle they
        spawned beside, off-screen. */
-    if(n.age>0.8){
-      for(const o of obstacles){
-        if(o.type==="mogul"||o.dead)continue;
-        const rr=o.r*0.72+n.r*0.8;
-        if(Math.abs(o.y-n.y)<rr&&dist2(o.x,o.y,n.x,n.y)<rr*rr){
-          buryNPC(n);break;
-        }
-      }
-    }
+    if(n.age>0.8&&npcObstacleHit(n))buryNPC(n); // v4.2 swept
     if(!n.buried&&d<sz.r+n.r*0.75&&!n.dead)eatNPC(n,false);
+  }
+  /* v4.2 NPC vs NPC (Evandro): they cannot cross each other —
+     overlapping NPCs BOTH crash/wipe out (buried, açaí-only
+     edible as before). Dog crossing included. Yeti is not in
+     npcs (hunting prey = eat, unchanged); babies ignore.
+     Spawn grace: pairs younger than 0.8s are pushed apart
+     instead of crashing. Pairwise capped: <=14 NPCs, broad-
+     phase |dx|,|dy| check first. Swept via prev positions
+     sampled at t=0/.5/1 so fast crossings still register. */
+  for(let i=0;i<npcs.length;i++){
+    const a=npcs[i];
+    if(a.buried||a.dead)continue;
+    for(let j=i+1;j<npcs.length;j++){
+      const b=npcs[j];
+      if(b.buried||b.dead)continue;
+      const dx=b.x-a.x, dy=b.y-a.y;
+      if(Math.abs(dx)>130||Math.abs(dy)>130)continue;
+      const rr=(collideR(a)+collideR(b))*0.82;
+      let hit=false;
+      for(const t of[0,0.5,1]){
+        const ax=lerp(a.px===undefined?a.x:a.px,a.x,t),
+              ay=lerp(a.py===undefined?a.y:a.py,a.y,t),
+              bx=lerp(b.px===undefined?b.x:b.px,b.x,t),
+              by=lerp(b.py===undefined?b.y:b.py,b.y,t);
+        if(dist2(ax,ay,bx,by)<rr*rr){hit=true;break;}
+      }
+      if(!hit)continue;
+      if((a.age||0)<=0.8||(b.age||0)<=0.8){
+        const d=Math.sqrt(dx*dx+dy*dy)||1, push=(rr-d)/2+2;
+        a.x-=dx/d*push; a.y-=dy/d*push;
+        b.x+=dx/d*push; b.y+=dy/d*push;
+        continue;
+      }
+      popup((a.x+b.x)/2,(a.y+b.y)/2-70,"CRASH!","#d92b2b",true);
+      buryNPC(a); buryNPC(b);
+      break;
+    }
   }
   npcs=npcs.filter(n=>!n.dead&&n.y>P.y-(miniTime>0?1500:700)&&
     Math.abs(n.x-P.x)<1700);  // minis hunt missed prey behind you
@@ -1887,10 +1952,31 @@ function update(dt){
         }
       }else{tx=P.x+300;ty=P.y+500;}
     }
-    const wantA=Math.atan2(tx-yeti.x,ty-yeti.y);
+    let wantA=Math.atan2(tx-yeti.x,ty-yeti.y);
+    /* v4.2: yeti steers around trees/rocks/stumps too */
+    for(const o of obstacles){
+      if(o.type==="mogul"||o.dead)continue;
+      const dx=o.x-yeti.x, dy=o.y-yeti.y;
+      if(Math.abs(dx)>110||dy<-40||dy>260)continue;
+      wantA+=(dx>0?-1:1)*(1-Math.abs(dx)/110)*
+             (1-Math.max(0,dy)/260)*0.9;
+    }
+    yeti.px=yeti.x; yeti.py=yeti.y;
     yeti.a+=clamp(angDiff(wantA,yeti.a),-2.6*dt,2.6*dt);
     yeti.x+=headX(yeti.a)*yeti.speed*dt;
     yeti.y+=headY(yeti.a)*yeti.speed*dt;
+    /* v4.2: yeti vs obstacle = wipeout, he leaves (no points);
+       hunting prey still eats, unchanged */
+    if(!yeti.leaving){
+      const yn={type:"yeti",x:yeti.x,y:yeti.y,px:yeti.px,py:yeti.py};
+      if(npcObstacleHit(yn)){
+        popup(yeti.x,yeti.y-70,"YETI WIPED OUT!","#7d3c98",true);
+        burst(yeti.x,yeti.y,30,"#ffffff",340);
+        playSfx("landing",0.85,0.7);
+        yeti=null; yetiTimer=rand(45,70);
+      }
+    }
+    if(yeti){
     yeti.animDist=(yeti.animDist||0)+yeti.speed*dt;
     yeti.dragAcc=(yeti.dragAcc||0)+yeti.speed*dt;
     if(yeti.dragAcc>=30){yeti.dragAcc=0;
@@ -1913,6 +1999,7 @@ function update(dt){
       yeti=null;yetiTimer=rand(45,70);
     }else if(yeti.leaving&&Math.abs(yeti.x-P.x)>1250){
       yeti=null;yetiTimer=rand(45,70);
+    }
     }
   }
 
@@ -2837,7 +2924,7 @@ function drawHUD(){
     "rgba(14,90,130,.75)");
   ctx.restore();
   /* small title/version, unobtrusive */
-  uiText2("MR AVALANCHE 32 · v4.1 · Dec 26, 2026",
+  uiText2("MR AVALANCHE 32 · v4.2 · Dec 26, 2026",
     W-12-sa0r(),H-12-safeInsets().b,11,"rgba(23,58,77,.55)","right");
   /* milestone / warning banner: text only */
   if(banner){
@@ -3055,6 +3142,9 @@ window.MA32={get state(){return state;},get player(){return player;},
   get geloIdx(){return geloIdx;},
   get acaiBoost(){return acaiBoost;},buryNPC:buryNPC,
   get npcDeaths(){return npcDeaths;},
+  NPC_COLLIDE:NPC_COLLIDE,OB_COLLIDE:OB_COLLIDE,
+  collideR:collideR,segCircle:segCircle,npcObstacleHit:npcObstacleHit,
+  setYeti:function(v){yeti=v;},
   get deadHintShown(){return deadHintShown;},DEAD_SPRITE:DEAD_SPRITE,
   POWERUP_TYPES:POWERUP_TYPES,ptsMul:ptsMul,
   rollRateMul:rollRateMul,drawTracks:drawTracks,
