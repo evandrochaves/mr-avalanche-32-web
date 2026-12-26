@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Mr Avalanche 32 — v3.0</title>
+<title>Mr Avalanche 32 — v3.1</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#dfeef7;
     font-family:"Trebuchet MS","Comic Sans MS",system-ui,sans-serif;
@@ -22,23 +22,21 @@
 <script>
 "use strict";
 /* ============================================================
-   Mr Avalanche 32 — v3.0 · Dec 26, 2026
-   AUDIO BACKGROUND FIX (Evandro: "Game music is still
-   running somewhere on my phone" after leaving the game).
-   - visibilitychange(hidden) / pagehide / blur / freeze:
-     hard-stop soundtrack + açaí/magnet/Snowy loops, suspend
-     the AudioContext, auto-pause gameplay.
-   - While hidden, every audio entry point (ensureAudio,
-     playSfx, startLoop, syncMusic, syncPowerLoops,
-     syncSnowySing) no-ops, so nothing can restart sound in
-     the background; the frame loop also idles.
-   - On visible/focus/pageshow/resume the context resumes
-     ONLY if audio was on when hidden (running + not muted):
-     menu music comes back if it was on, a paused run stays
-     paused (ducked music) until RESUME is tapped, and no
-     sound ever starts cold on PRESS START without a tap.
-   Single file, no external references, <=3.4 MB.
+   Mr Avalanche 32 — v3.1 · Dec 26, 2026
+   SNOWY JOHN SINGING ONLY ON SCREEN (Evandro: "Singing sfx
+   should only happens when snowy John power up is on
+   screen"). Audit found three leaks in the v2.3 logic:
+   state "ready" was allowed (singing over PRESS START),
+   the on-screen bounds had +70/+80 margins past the
+   viewport (audible before visible / after leaving), and
+   stopping used a 0.35 s fade (trailing after collect,
+   pause, mute). Now: state "play" only, drawn sprite/ring
+   bbox must actually intersect the viewport (no margin),
+   and every stop is a hard stop() the same frame. Volume
+   by distance, zero off-screen. v3.0 background-audio fix
+   kept. Single file, no external references, <=3.4 MB.
    ============================================================ */
+
 
 
 
@@ -300,7 +298,7 @@ function reset(){
   minis=[]; miniTime=0; pickup=null; pickupTimer=rand(8.75,12.5);  // v2.8: pickups twice as often
   fx={acai:0,double:0,magnet:0};
   acaiBoost=0; deadHintShown=false; npcDeaths=0;
-  snowies=[]; lastSnowyY=-1e9;
+  snowies=[]; lastSnowyY=-1e9; stopSnowySing();
   cubes=[]; nextCubeY=1100; cubesCollected=0; geloIdx=0; cubePopupT=0;
   victory=false; everestWarned=false; mountainIdx=0;
   pendingEntry=null; newEntryIdx=-1; showScores=false;
@@ -802,24 +800,33 @@ function syncMusic(){
   }
   return want;
 }
-/* ---------- Snowy John singing (v2.3) ----------
-   snowy_john loops while a John is ON SCREEN (nearest one
-   only), volume by distance; fades out off-screen, eaten,
-   paused, dead or muted. */
+/* ---------- Snowy John singing (v2.3, strict v3.1) ----------
+   snowy_john loops ONLY while a John is actually ON SCREEN
+   during active gameplay (nearest one only), volume by
+   distance, zero off-screen. v3.1 (Evandro): no singing on
+   PRESS START, no margin past the viewport, and stops are
+   HARD (same frame), never the 0.35 s stopLoop fade. */
 let snowySingVol=0;
+function stopSnowySing(){          // immediate, no fade tail
+  snowySingVol=0; hardStopLoop("snowy-sing");
+}
 function syncSnowySing(){
   let best=null, bd=1e18;
-  if((state==="play"||state==="ready")&&!muted&&!pageHidden&&player){
-    const eff=VIEW*camScale*introZoom;
-    const hw=W/(2*eff)+70, top=(H*0.38)/eff+80, bot=(H*0.62)/eff+80;
+  if(state==="play"&&!muted&&!pageHidden&&player&&!player.dead){
+    const eff=VIEW*camScale*introZoom, ps=playerScreen();
     for(const s of snowies){
-      const dx=s.x-player.x, dy=s.y-player.y;
-      if(Math.abs(dx)>hw||dy<-top||dy>bot)continue;   // off screen
-      const d=dx*dx+dy*dy;
+      /* screen-space bbox of everything drawn for a John:
+         sprite 133 tall ending at s.y+25, ring/shadow to
+         s.y+48, ring half-width ~84. Sing only while that
+         box intersects the viewport — not one px before. */
+      const sx=ps.x+(s.x-player.x)*eff, sy=ps.y+(s.y-player.y)*eff;
+      if(sx+84*eff<0||sx-84*eff>W||
+         sy+48*eff<0||sy-108*eff>H)continue;   // off screen
+      const dx=s.x-player.x, dy=s.y-player.y, d=dx*dx+dy*dy;
       if(d<bd){bd=d;best=s;}
     }
   }
-  if(!best){snowySingVol=0;stopLoop("snowy-sing");return 0;}
+  if(!best){stopSnowySing();return 0;}
   const d=Math.sqrt(bd);
   snowySingVol=clamp(1.05-d/1150,0.10,0.8);
   startLoop("snowy",snowySingVol,"snowy-sing");
@@ -853,7 +860,7 @@ function suspendAudioForBackground(){
   if(state==="play")state="pause";       // auto-pause the run
   hardStopLoop("acai-loop");
   hardStopLoop("magnet-loop");
-  hardStopLoop("snowy-sing"); snowySingVol=0;
+  stopSnowySing();
   hardStopMusic();
   if(audioCtx&&audioCtx.state==="running"){
     try{const p=audioCtx.suspend(); if(p&&p.catch)p.catch(()=>{});}
@@ -1294,7 +1301,7 @@ function collectSnowyJohn(s){
   burst(s.x,s.y-10,40,"#dff4ff",360);
   burst(s.x,s.y-10,14,"#f39c12",260);   // scarf-orange bits
   buzz([40,40,80]);
-  stopLoop("snowy-sing"); snowySingVol=0;
+  stopSnowySing();
   sfxEat("snowy");                       // munch (he is edible!)
   playSfx("snowy",0.95);                 // + snowy_john jingle
   snowies=snowies.filter(v=>v!==s);
@@ -1375,6 +1382,7 @@ function spawnDeathParticles(){
   return total;
 }
 function gameOver(reason){
+  stopSnowySing();   // v3.1: death silences singing at once
   /* original ApplyDeath: sprite vanishes, body shatters into
      the four death layers, world decelerates, panel delayed */
   state="dying"; deathT=0; overReason=reason;
@@ -2485,7 +2493,7 @@ try{muted=localStorage.getItem("ma32_muted")==="1";}catch(e){}
 function setMuted(m){muted=m;
   try{localStorage.setItem("ma32_muted",m?"1":"0");}catch(e){}
   if(masterGain&&audioCtx)masterGain.gain.setTargetAtTime(m?0:1,audioCtx.currentTime,0.03);
-  if(m){stopLoop("acai-loop");stopLoop("magnet-loop");stopLoop("snowy-sing");snowySingVol=0;}
+  if(m){stopLoop("acai-loop");stopLoop("magnet-loop");stopSnowySing();}
   else if(!pageHidden&&audioCtx&&audioCtx.state==="suspended"){
     try{audioCtx.resume();}catch(e){} syncMusic();}
 }
@@ -2754,7 +2762,7 @@ function drawHUD(){
     "rgba(14,90,130,.75)");
   ctx.restore();
   /* small title/version, unobtrusive */
-  uiText2("MR AVALANCHE 32 · v3.0 · Dec 26, 2026",
+  uiText2("MR AVALANCHE 32 · v3.1 · Dec 26, 2026",
     W-12-sa0r(),H-12-safeInsets().b,11,"rgba(23,58,77,.55)","right");
   /* milestone / warning banner: text only */
   if(banner){
@@ -3009,7 +3017,7 @@ window.MA32={get state(){return state;},get player(){return player;},
   get musicCur(){return musicCur;},
   get musicDuckT(){return musicDuckT;},
   setMusicDuckT:function(v){musicDuckT=v;},
-  syncSnowySing:syncSnowySing,get snowySingVol(){return snowySingVol;},
+  syncSnowySing:syncSnowySing,stopSnowySing:stopSnowySing,get snowySingVol(){return snowySingVol;},
   sfxEat:sfxEat,sfxCrash:sfxCrash,MUSIC_SRC:MUSIC_SRC,
   ensureAudio:ensureAudio,
   suspendAudioForBackground:suspendAudioForBackground,
