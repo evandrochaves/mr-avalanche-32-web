@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Mr Avalanche 32 — v3.3</title>
+<title>Mr Avalanche 32 — v3.4</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#dfeef7;
     font-family:"Trebuchet MS","Comic Sans MS",system-ui,sans-serif;
@@ -22,14 +22,14 @@
 <script>
 "use strict";
 /* ============================================================
-   Mr Avalanche 32 — v3.3 · Dec 26, 2026
-   AÇAÍ SMASH MUNCH (Evandro: "When on Açaí maromba
-   effect. Sfx of obstacles collision becomes munching
-   sound"). Açaí obstacle smash = original munch, +50 pts
-   unchanged. Crash sound only for non-açaí obstacle hits
-   (incl. fatal + Everest forest wall). Single file, no
-   external references, <=3.4 MB.
+   Mr Avalanche 32 — v3.4 · Dec 26, 2026
+   MORE ICE + EVERY CUBE SHOWS ITS POINTS + POPUP TYPE +10%
+   (Evandro). Ice ~+66% (clusters closer + bigger, ramp
+   kept); the 0.4s cube-popup throttle is gone — each cube
+   pops its own +10/+20, staggered; popup fonts 24->26.4 /
+   34->37.4 px. Single file, no external refs, <=3.4 MB.
    ============================================================ */
+
 
 
 
@@ -276,7 +276,7 @@ let deadHintShown=false;  // once-per-run "AÇAÍ ONLY!" hint
 let npcDeaths=0;          // buried wipeouts this run (QA)
 let pickupIdx=Math.floor(Math.random()*4);
 let snowies=[], lastSnowyY=-1e9;   // every snowman is Snowy John (v1.6)
-let cubes=[], nextCubeY=1100, cubesCollected=0, geloIdx=0, cubePopupT=0;
+let cubes=[], nextCubeY=1100, cubesCollected=0, geloIdx=0;
 let victory=false, everestWarned=false;
 let mountainIdx=0;   // next mountain milestone to reach
 let laneX = 0;   // centre of the guaranteed passable lane, drifts gently
@@ -295,7 +295,7 @@ function reset(){
   fx={acai:0,double:0,magnet:0};
   acaiBoost=0; deadHintShown=false; npcDeaths=0;
   snowies=[]; lastSnowyY=-1e9; stopSnowySing();
-  cubes=[]; nextCubeY=1100; cubesCollected=0; geloIdx=0; cubePopupT=0;
+  cubes=[]; nextCubeY=1100; cubesCollected=0; geloIdx=0;
   victory=false; everestWarned=false; mountainIdx=0;
   pendingEntry=null; newEntryIdx=-1; showScores=false;
   score=0; meals=0; runTime=0; shake=0; banner=null;
@@ -331,6 +331,10 @@ function checkMountains(dm){
 function ptsMul(){return fx.double>0?2:1;}   // Double Ice
 function popup(x,y,text,color,big){
   popups.push({x:x,y:y,text:text,color:color||"#173a4d",t:0,big:!!big});
+  if(popups.length>40){                     // v3.4 safety cap
+    const i=popups.findIndex(p=>!p.big);
+    popups.splice(i>=0?i:0,1);
+  }
 }
 /* ---------- particles: pooled, hard cap, no hot-loop allocation ----
    types: puff (soft expanding powder, ground layer), chunk (rotating
@@ -630,12 +634,12 @@ function generateAhead(){
       lastSnowyY=rowY;
     }
   }
-  /* v2.7 ice cubes: a small cluster/line every ~150-250 m
+  /* v3.4 ice cubes: a cluster/line every ~56-92 m (was 75-125)
      (3,750-6,250 px), near the lane so the line is reachable,
      cubes dropped if they'd sit inside an obstacle. */
   while(nextCubeY < ahead){
     spawnCubeCluster(nextCubeY);
-    nextCubeY += rand(1875,3125)*rampAt(nextCubeY/PX_PER_M).iceInterval;  // v2.9: ~40% more often by Everest
+    nextCubeY += rand(1400,2300)*rampAt(nextCubeY/PX_PER_M).iceInterval;  // v3.4: +35% freq; v2.9 ramp ~40% more by Everest
   }
   cubes = cubes.filter(c=>c.y > player.y-800/Math.max(0.6,camScale));
   obstacles = obstacles.filter(o=>o.y > player.y-800/Math.max(0.6,camScale));
@@ -1207,7 +1211,7 @@ function drawPickup(){
    gelo1-6 rotating, magnet pulls them, babies don't collect. */
 function spawnCubeCluster(cy){
   const cx=clamp(laneX+rand(-280,280),player.x-560,player.x+560);
-  const n=5+Math.floor(rand(0,4))+rampAt(cy/PX_PER_M).cubeBonus;  // 5-8 -> 8-11 cubes (v2.9)
+  const n=6+Math.floor(rand(0,5))+rampAt(cy/PX_PER_M).cubeBonus;  // v3.4: 6-10 -> 9-13 cubes by Everest
   const pat=Math.floor(rand(0,3));            // line / arc / V
   const ang=rand(-0.5,0.5);
   let placed=0;
@@ -1237,14 +1241,14 @@ function collectCube(c){
     spawnP("spark",c.x+rand(-16,16),c.y+rand(-20,4),rand(-30,30),
       rand(-70,-20),rand(.35,.65),rand(3.5,6),
       fx.double>0?"#ffd166":"#bfe6ff");
-  if(cubePopupT<=0){                          // throttled +10 popup
-    cubePopupT=0.4;
-    popup(c.x,c.y-58,"+"+pts,fx.double>0?"#b8860b":"#2471a3",false);
-  }
+  // v3.4: EVERY cube shows its points (0.4s throttle removed);
+  // staggered so a vacuumed line reads as separate numbers
+  popup(c.x+((cubesCollected%5)-2)*16,
+        c.y-58-(cubesCollected%3)*20,
+        "+"+pts,fx.double>0?"#b8860b":"#2471a3",false);
   c.dead=true;
 }
 function updateCubes(dt){
-  cubePopupT=Math.max(0,cubePopupT-dt);
   const r=effR();
   for(const c of cubes){
     c.t+=dt;
@@ -2446,8 +2450,8 @@ function drawWorld(){
   ctx.textAlign="center";ctx.textBaseline="middle";
   for(const p of popups){
     ctx.globalAlpha=clamp(1.25-p.t,0,1);
-    ctx.font=(p.big?34:24)+"px 'Luckiest Guy','Trebuchet MS',sans-serif";
-    ctx.lineWidth=5;ctx.strokeStyle="rgba(255,255,255,.9)";
+    ctx.font=(p.big?37.4:26.4)+"px 'Luckiest Guy','Trebuchet MS',sans-serif";  // v3.4: +10%
+    ctx.lineWidth=5.5;ctx.strokeStyle="rgba(255,255,255,.9)";
     ctx.strokeText(p.text,p.x,p.y);
     ctx.fillStyle=p.color;ctx.fillText(p.text,p.x,p.y);
   }
@@ -2754,7 +2758,7 @@ function drawHUD(){
     "rgba(14,90,130,.75)");
   ctx.restore();
   /* small title/version, unobtrusive */
-  uiText2("MR AVALANCHE 32 · v3.3 · Dec 26, 2026",
+  uiText2("MR AVALANCHE 32 · v3.4 · Dec 26, 2026",
     W-12-sa0r(),H-12-safeInsets().b,11,"rgba(23,58,77,.55)","right");
   /* milestone / warning banner: text only */
   if(banner){
@@ -2965,7 +2969,7 @@ window.MA32={get state(){return state;},get player(){return player;},
   get victory(){return victory;},winGame:winGame,
   get minis(){return minis;},get miniTime(){return miniTime;},
   get fx(){return fx;},activatePowerup:activatePowerup,
-  get cubes(){return cubes;},spawnCubeCluster:spawnCubeCluster,
+  get cubes(){return cubes;},get popups(){return popups;},popup:popup,spawnCubeCluster:spawnCubeCluster,
   collectCube:collectCube,updateCubes:updateCubes,drawCube:drawCube,
   effR:effR,get cubesCollected(){return cubesCollected;},
   get geloIdx(){return geloIdx;},
