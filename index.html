@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Mr Avalanche 32 — v4.0</title>
+<title>Mr Avalanche 32 — v4.1</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#dfeef7;
     font-family:"Trebuchet MS","Comic Sans MS",system-ui,sans-serif;
@@ -22,11 +22,12 @@
 <script>
 "use strict";
 /* ============================================================
-   Mr Avalanche 32 — v4.0 · Dec 26, 2026
-   POLE TIPS UNCUT: geodesic re-slice on 880px padded canvas,
-   no neighbour overlap. First mountain Mt. Seymour 1,449 m.
+   Mr Avalanche 32 — v4.1 · Dec 26, 2026
+   DEATH PARTICLES ONLY GO DOWN: shatter + crash shards fall
+   downhill (+y) with gravity, small x spread, spin kept.
    Single file, no external refs, <=3.4 MB.
    ============================================================ */
+
 
 
 
@@ -383,6 +384,22 @@ function spawnSmoke(x,y,vx,vy,life,r){
   smokeBudget--;smokeAlive++;
   return spawnP("smoke",x,y,vx,vy,life,r,"#ffffff");
 }
+/* v4.1 (Evandro): death particles only go DOWN — powder core
+   falls downhill, never explodes up/sideways */
+function burstDown(x,y,n,color,spread){
+  /* cone/chime fan: narrow at origin, widening downward,
+     +-35deg from straight down, vy always positive */
+  for(let i=0;i<n;i++){
+    const a=rand(-0.61,0.61);
+    if(i%5<2){const v=rand(60,(spread||240)*0.55);
+      spawnP("puff",x+rand(-8,8),y+rand(-8,8),
+      Math.sin(a)*v,Math.cos(a)*v,rand(.5,1.0),
+      rand(7,15),"#ffffff");}
+    else{const v=rand(70,spread||240);
+      spawnP("bit",x,y,Math.sin(a)*v,Math.cos(a)*v,
+      rand(.35,.8),rand(2.5,6),color||"#ffffff");}
+  }
+}
 function burst(x,y,n,color,spread){
   for(let i=0;i<n;i++){
     const a=rand(0,Math.PI*2), s=rand(40,spread||240);
@@ -403,8 +420,9 @@ function updateParticles(dt){
     else if(p.type==="puff"){p.r+=p.grow*dt;p.vx*=0.94;p.vy*=0.94;}
     else if(p.type==="chunk"){p.rot+=p.vr*dt;p.vx*=0.96;p.vy*=0.96;}
     else if(p.type==="bit"){p.rot+=p.vr*dt;p.vy+=300*dt;}
-    else if(p.type==="shard"){p.rot+=p.vr*dt;   // no gravity (original)
-      const dr=Math.exp(-1.15*dt);p.vx*=dr;p.vy*=dr;}
+    else if(p.type==="shard"){p.rot+=p.vr*dt;   // v4.1: falls DOWN only
+      p.vy=Math.min(950,p.vy+520*dt);           // gravity downhill
+      p.vx*=Math.exp(-1.6*dt);}                 // x spread dies out
     else if(p.type==="spray"){p.vx*=0.97;p.vy*=0.97;}
   }
 }
@@ -1383,18 +1401,20 @@ function spawnDeathParticles(){
   let total=0;
   for(const L of DEATH_LAYERS){
     for(let i=0;i<L.n;i++){
-      const a=rand(0,Math.PI*2), s=rand(260,620);
+      /* v4.1: CONE facing down — narrow at player, widening
+         fan +-35deg from straight down, vy always positive */
+      const ca=rand(-0.61,0.61), cs=rand(260,620);
       const p=spawnP("shard",
         player.x+rand(-L.spread,L.spread)*0.35,
         player.y+rand(-L.spread,L.spread)*0.35,
-        Math.cos(a)*s+headX(player.a)*player.speed*0.25,
-        Math.sin(a)*s+headY(player.a)*player.speed*0.25-90,
+        Math.sin(ca)*cs,
+        Math.cos(ca)*cs,
         rand(1.5,2.3), L.size*rand(0.8,1.25)/2, "#ffffff");
       p.spr=L.spr; p.vr=rand(-9.08,9.08); total++;
     }
   }
   /* powder core so the shatter reads at phone size */
-  burst(player.x,player.y,26,"#dff4ff",380);
+  burstDown(player.x,player.y,26,"#dff4ff",380);
   return total;
 }
 function gameOver(reason){
@@ -1499,13 +1519,14 @@ function crash(obs){
   player.stun=0.9; player.invuln=2.2+player.size*0.08;
   player.speed*=0.25; shake=13;
   obs.dead=true;
-  burst(player.x,player.y,48,"#ffffff",400);
-  for(let i=0;i<6;i++){const a=rand(0,Math.PI*2),s=rand(160,420);
-    const p=spawnP("shard",player.x,player.y,Math.cos(a)*s,
-      Math.sin(a)*s-60,rand(.7,1.2),rand(9,15),"#ffffff");
+  burstDown(player.x,player.y,48,"#ffffff",400);
+  /* v4.1: crash shards/bits only go DOWN too */
+  for(let i=0;i<6;i++){const ca=rand(-0.61,0.61),cs=rand(160,420);
+    const p=spawnP("shard",player.x,player.y,Math.sin(ca)*cs,
+      Math.cos(ca)*cs,rand(.7,1.2),rand(9,15),"#ffffff");
     p.spr=i%2?"death-chunk2":"death-chunk3";p.vr=rand(-9.08,9.08);}
-  for(let i=0;i<10;i++){const a=rand(0,Math.PI*2),s=rand(90,330);
-    spawnP("bit",player.x,player.y,Math.cos(a)*s,Math.sin(a)*s-70,
+  for(let i=0;i<10;i++){const ca=rand(-0.61,0.61),cs=rand(90,330);
+    spawnP("bit",player.x,player.y,Math.sin(ca)*cs,Math.cos(ca)*cs,
       rand(.4,.9),rand(3,7),i%2?"#7a4a21":"#7f8c8d");}
   popup(player.x,player.y-(SIZES[player.size].r+30),"CRASH!","#d92b2b",true);
   buzz(90); sfxCrash();
@@ -2816,7 +2837,7 @@ function drawHUD(){
     "rgba(14,90,130,.75)");
   ctx.restore();
   /* small title/version, unobtrusive */
-  uiText2("MR AVALANCHE 32 · v4.0 · Dec 26, 2026",
+  uiText2("MR AVALANCHE 32 · v4.1 · Dec 26, 2026",
     W-12-sa0r(),H-12-safeInsets().b,11,"rgba(23,58,77,.55)","right");
   /* milestone / warning banner: text only */
   if(banner){
@@ -3086,6 +3107,8 @@ window.MA32={get state(){return state;},get player(){return player;},
   get shake(){return shake;},get spawnBudget(){return spawnBudget;},
   DEATH_LAYERS:DEATH_LAYERS,DEATH_SEQ:DEATH_SEQ,
   spawnDeathParticles:spawnDeathParticles,gameOver:gameOver,
+  get pool(){return pool;},updateParticles:updateParticles,
+  clearParticles:clearParticles,burstDown:burstDown,
   updateDying:updateDying,crash:crash,
   get deathT(){return deathT;},
   setSize:function(w,h){W=w;H=h;_safeWH="";},
