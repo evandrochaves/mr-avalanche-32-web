@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Mr Avalanche 32 — v3.2</title>
+<title>Mr Avalanche 32 — v3.3</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#dfeef7;
     font-family:"Trebuchet MS","Comic Sans MS",system-ui,sans-serif;
@@ -22,15 +22,15 @@
 <script>
 "use strict";
 /* ============================================================
-   Mr Avalanche 32 — v3.2 · Dec 26, 2026
-   MENU MUSIC ONLY (Evandro: "For background music, let's
-   just use the main menu music"). The menuMusic loop plays
-   in every state — PRESS START, gameplay, pause (ducked),
-   dying (ducked), game over. gameplay track and the
-   crossfade removed; duck rules, mute and the v3.0
-   background stop unchanged. Single file, no external
-   references, <=3.4 MB.
+   Mr Avalanche 32 — v3.3 · Dec 26, 2026
+   AÇAÍ SMASH MUNCH (Evandro: "When on Açaí maromba
+   effect. Sfx of obstacles collision becomes munching
+   sound"). Açaí obstacle smash = original munch, +50 pts
+   unchanged. Crash sound only for non-açaí obstacle hits
+   (incl. fatal + Everest forest wall). Single file, no
+   external references, <=3.4 MB.
    ============================================================ */
+
 
 
 
@@ -905,6 +905,7 @@ const sfxEat=(kind,quiet)=>{
   else if(kind==="flint"){playSfx("eat",0.95*q,1.05);
     playSfx("counting",0.7*q);}                          // bonus jingle
   else if(kind==="yeti")playSfx("eat",1*q,0.78);         // big munch
+  else if(kind==="smash")playSfx("eat",1*q,0.82);        // v3.3: açaí eats the obstacle
   else if(kind==="snowy")playSfx("eat",0.95*q,0.95);
   else playSfx("eat",0.9*q,0.95+Math.random()*0.12);     // skier
 };
@@ -1854,7 +1855,7 @@ function update(dt){
           fx.double>0?"#b8860b":"#7d3c98",false);
         burst(o.x,o.y,30,"#a569bd",380);
         burst(o.x,o.y,16,"#7a4a21",300);
-        shake=Math.max(shake,6); buzz(35); playSfx("punch",0.9,0.72);playSfx("landing",0.55,0.9);   // açaí smash crunch — NOT the crash sound (v2.3)
+        shake=Math.max(shake,6); buzz(35); sfxEat("smash");   // v3.3: munch, he eats it — no crash/punch
         continue;
       }
       if(P.invuln>0)continue;
@@ -2753,7 +2754,7 @@ function drawHUD(){
     "rgba(14,90,130,.75)");
   ctx.restore();
   /* small title/version, unobtrusive */
-  uiText2("MR AVALANCHE 32 · v3.2 · Dec 26, 2026",
+  uiText2("MR AVALANCHE 32 · v3.3 · Dec 26, 2026",
     W-12-sa0r(),H-12-safeInsets().b,11,"rgba(23,58,77,.55)","right");
   /* milestone / warning banner: text only */
   if(banner){
