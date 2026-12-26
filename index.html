@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Mr Avalanche 32 — v2.9</title>
+<title>Mr Avalanche 32 — v3.0</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#dfeef7;
     font-family:"Trebuchet MS","Comic Sans MS",system-ui,sans-serif;
@@ -22,36 +22,24 @@
 <script>
 "use strict";
 /* ============================================================
-   Mr Avalanche 32 — v2.9 · Dec 26, 2026
-   Evandro: "Increase game challenge as game develop. More
-   obstacles. More ice, more NPCs crashing to the trees and
-   rocks. Game speeds as game develops. Açaí maromba game
-   speeds increased by %50." + "End of game. It's a wall of
-   trees that kills mr Avalanche." + "high score ranking
-   similar to old arcade games."
-   - DISTANCE RAMP 0 -> Everest 8,849 m (rampAt): obstacle
-     attempts x1.0 -> x1.8, ice-cube interval x1 -> x0.6 and
-     clusters 5-8 -> 8-11 cubes, NPC avoidance x1 -> x0.55
-     (more wipeouts), NPC speed +15%, player speed +35%
-     (turn +17.5% partial compensation). Size diffFactor
-     (+10% by size 10) stacks on top. Guaranteed lane
-     (diameter+70) and MIN_GAP floors never change.
-   - Açaí Maromba speed +50% (was +20%), ramped surge.
-   - EVEREST = WALL OF TREES past the finish flags/sign.
-     Rolling into it kills Mr Avalanche at any size — Açaí
-     does NOT smash through. Crash sound + original death
-     shatter, +8,849 summit bonus once, victory panel:
-     he conquered the mountain, the forest stops him.
-   - ARCADE LEADERBOARD: top 10 in localStorage (name,
-     score, distance, date), 3-letter initials picker when
-     qualifying (tap arrows / type A-Z, default EPC), shown
-     on game-over/victory with the new entry highlighted,
-     TOP SCORES view from PRESS START. Seeded with goblin
-     names when empty. Text-only style throughout.
-   - Flint bonus: 6-frame pop/dig cycle (new sheet), 1.2 s
-     loop, edible window unchanged.
+   Mr Avalanche 32 — v3.0 · Dec 26, 2026
+   AUDIO BACKGROUND FIX (Evandro: "Game music is still
+   running somewhere on my phone" after leaving the game).
+   - visibilitychange(hidden) / pagehide / blur / freeze:
+     hard-stop soundtrack + açaí/magnet/Snowy loops, suspend
+     the AudioContext, auto-pause gameplay.
+   - While hidden, every audio entry point (ensureAudio,
+     playSfx, startLoop, syncMusic, syncPowerLoops,
+     syncSnowySing) no-ops, so nothing can restart sound in
+     the background; the frame loop also idles.
+   - On visible/focus/pageshow/resume the context resumes
+     ONLY if audio was on when hidden (running + not muted):
+     menu music comes back if it was on, a paused run stays
+     paused (ducked music) until RESUME is tapped, and no
+     sound ever starts cold on PRESS START without a tap.
    Single file, no external references, <=3.4 MB.
    ============================================================ */
+
 
 
 
@@ -688,7 +676,9 @@ const MUSIC_SRC={"music-menu":"data:audio/webm;base64,GkXfo59ChoEBQveBAULygQRC84
 let audioCtx=null, masterGain=null;
 const audioBufs={}, audioLoops={};
 let audioReady=false, sfxLog=[];
+let pageHidden=false, audioWasOn=false;   // v3.0 background fix
 function ensureAudio(){
+  if(pageHidden)return;          // v3.0: no audio in background
   try{
     if(!audioCtx){
       audioCtx=new (window.AudioContext||window.webkitAudioContext)();
@@ -725,7 +715,7 @@ function decodeAllAudio(){
 }
 function playSfx(name,vol,rate){
   sfxLog.push(name); if(sfxLog.length>80)sfxLog.shift();
-  if(muted)return false;
+  if(muted||pageHidden)return false;
   try{
     ensureAudio();
     const buf=audioBufs[name];
@@ -738,6 +728,7 @@ function playSfx(name,vol,rate){
   }catch(e){return false;}
 }
 function startLoop(name,vol,key){
+  if(pageHidden)return;          // v3.0: no loops in background
   key=key||name;
   if(audioLoops[key]){setLoopVol(key,vol);return;}
   try{
@@ -765,7 +756,7 @@ function stopLoop(name){
 }
 /* loops follow effect timers + game state (pause/over = silent) */
 function syncPowerLoops(){
-  const on=state==="play"&&!muted;
+  const on=state==="play"&&!muted&&!pageHidden;
   if(on&&fx.acai>0)startLoop("acai-loop",0.5); else stopLoop("acai-loop");
   if(on&&fx.magnet>0)startLoop("magnet-loop",0.55); else stopLoop("magnet-loop");
 }
@@ -787,6 +778,7 @@ function desiredMusic(){
           vol:MUSIC_VOL["music-menu"]*(musicDuckT>0?0.25:1)};
 }
 function syncMusic(){
+  if(pageHidden)return desiredMusic();   // v3.0: silent hidden
   if(!audioCtx||!masterGain)return desiredMusic();
   const want=desiredMusic();
   if(want.track!==musicCur){
@@ -817,7 +809,7 @@ function syncMusic(){
 let snowySingVol=0;
 function syncSnowySing(){
   let best=null, bd=1e18;
-  if((state==="play"||state==="ready")&&!muted&&player){
+  if((state==="play"||state==="ready")&&!muted&&!pageHidden&&player){
     const eff=VIEW*camScale*introZoom;
     const hw=W/(2*eff)+70, top=(H*0.38)/eff+80, bot=(H*0.62)/eff+80;
     for(const s of snowies){
@@ -833,6 +825,65 @@ function syncSnowySing(){
   startLoop("snowy",snowySingVol,"snowy-sing");
   return snowySingVol;
 }
+/* ---------- v3.0: background audio fix ----------
+   Leaving the game (app switch, preview close, screen lock,
+   notification shade) must silence EVERYTHING and pause the
+   run. Loops are hard-stopped (not faded) so no scheduled
+   stop can blip after resume, then the context suspends. */
+function hardStopLoop(key){
+  const L=audioLoops[key]; if(!L)return;
+  delete audioLoops[key];
+  try{L.gain.gain.cancelScheduledValues(audioCtx.currentTime);
+    L.gain.gain.value=0; L.src.stop();}catch(e){}
+}
+function hardStopMusic(){
+  if(musicNode){
+    try{musicNode.gain.gain.cancelScheduledValues(audioCtx.currentTime);
+      musicNode.gain.gain.value=0; musicNode.src.stop();}catch(e){}
+    musicNode=null;
+  }
+  musicCur=null;
+}
+function suspendAudioForBackground(){
+  if(pageHidden)return;
+  pageHidden=true;
+  /* remember whether sound was actually on: only then may
+     it come back on return (never cold-start on PRESS START) */
+  audioWasOn=!!(audioCtx&&audioCtx.state==="running"&&!muted);
+  if(state==="play")state="pause";       // auto-pause the run
+  hardStopLoop("acai-loop");
+  hardStopLoop("magnet-loop");
+  hardStopLoop("snowy-sing"); snowySingVol=0;
+  hardStopMusic();
+  if(audioCtx&&audioCtx.state==="running"){
+    try{const p=audioCtx.suspend(); if(p&&p.catch)p.catch(()=>{});}
+    catch(e){}
+  }
+}
+function resumeAudioFromBackground(){
+  if(!pageHidden)return;
+  pageHidden=false;
+  if(!audioWasOn||muted||!audioCtx)return;  // was off/muted: stay off
+  audioWasOn=false;
+  try{
+    const p=audioCtx.resume();
+    if(p&&p.then)p.then(()=>{syncMusic();},()=>{});
+  }catch(e){}
+  syncMusic();   // menu track if it was on; ducked if auto-paused
+}
+try{
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden||document.visibilityState==="hidden")
+      suspendAudioForBackground();
+    else resumeAudioFromBackground();
+  });
+  document.addEventListener("freeze",suspendAudioForBackground);
+  document.addEventListener("resume",resumeAudioFromBackground);
+  window.addEventListener("pagehide",suspendAudioForBackground);
+  window.addEventListener("pageshow",resumeAudioFromBackground);
+  window.addEventListener("blur",suspendAudioForBackground);
+  window.addEventListener("focus",resumeAudioFromBackground);
+}catch(e){}
 function sfx(freq,dur,type,vol){   // fallback beep (rare paths only)
   if(muted)return;
   try{
@@ -2435,6 +2486,8 @@ function setMuted(m){muted=m;
   try{localStorage.setItem("ma32_muted",m?"1":"0");}catch(e){}
   if(masterGain&&audioCtx)masterGain.gain.setTargetAtTime(m?0:1,audioCtx.currentTime,0.03);
   if(m){stopLoop("acai-loop");stopLoop("magnet-loop");stopLoop("snowy-sing");snowySingVol=0;}
+  else if(!pageHidden&&audioCtx&&audioCtx.state==="suspended"){
+    try{audioCtx.resume();}catch(e){} syncMusic();}
 }
 function uiClick(){playSfx("click",0.8);}   // madeira menu (original)
 /* v2.0 funny typeface: Luckiest Guy (embedded above); symbol glyphs
@@ -2701,7 +2754,7 @@ function drawHUD(){
     "rgba(14,90,130,.75)");
   ctx.restore();
   /* small title/version, unobtrusive */
-  uiText2("MR AVALANCHE 32 · v2.9 · Dec 26, 2026",
+  uiText2("MR AVALANCHE 32 · v3.0 · Dec 26, 2026",
     W-12-sa0r(),H-12-safeInsets().b,11,"rgba(23,58,77,.55)","right");
   /* milestone / warning banner: text only */
   if(banner){
@@ -2859,6 +2912,7 @@ function drawOver(){
 reset(); introZoom=readyZoom(); zoomFrom=introZoom;
 let lastT=performance.now();
 function frame(now){
+  if(pageHidden){lastT=now;requestAnimationFrame(frame);return;}
   const dt=Math.min(0.033,(now-lastT)/1000||0.016);
   lastT=now; uiTime+=dt; pressT=Math.max(0,pressT-dt);
   if(state==="play")update(dt);
@@ -2958,6 +3012,12 @@ window.MA32={get state(){return state;},get player(){return player;},
   syncSnowySing:syncSnowySing,get snowySingVol(){return snowySingVol;},
   sfxEat:sfxEat,sfxCrash:sfxCrash,MUSIC_SRC:MUSIC_SRC,
   ensureAudio:ensureAudio,
+  suspendAudioForBackground:suspendAudioForBackground,
+  resumeAudioFromBackground:resumeAudioFromBackground,
+  get pageHidden(){return pageHidden;},
+  get audioWasOn(){return audioWasOn;},
+  get audioCtxState(){return audioCtx?audioCtx.state:"none";},
+  get musicNode(){return musicNode;},
   handlePointerDown:handlePointerDown,handlePointerUp:handlePointerUp,
   uiHit:uiHit,
   get shake(){return shake;},get spawnBudget(){return spawnBudget;},
